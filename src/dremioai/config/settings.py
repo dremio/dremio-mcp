@@ -860,6 +860,32 @@ async def run_with(
     return await _call()
 
 
+_SECRET_KEYS = frozenset({"pat", "refresh_token", "api_key", "token", "sdk_key"})
+REDACTED = "<redacted>"
+
+
+def redact_secrets(value: Any) -> Any:
+    """Return a copy of a serialized settings structure with credential values masked.
+
+    File references (``@/path/to/token``) are kept since they do not contain the secret.
+    """
+    if isinstance(value, dict):
+        return {
+            k: (
+                REDACTED
+                if k in _SECRET_KEYS
+                and isinstance(v, str)
+                and v
+                and not v.startswith("@")
+                else redact_secrets(v)
+            )
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [redact_secrets(v) for v in value]
+    return value
+
+
 def write_settings(
     cfg: Path = None, inst: Settings = None, dry_run: bool = False
 ) -> str | None:
@@ -879,7 +905,8 @@ def write_settings(
         ),
     )
     if dry_run:
-        return dump(d)
+        # never echo credentials on a dry run; only the real write needs the raw values
+        return dump(redact_secrets(d))
 
     if not cfg.exists() or not cfg.parent.exists():
         cfg.parent.mkdir(parents=True, exist_ok=True)

@@ -117,11 +117,6 @@ def login(
         redirect_port=redirect_port,
         redirect_path=redirect_path,
     )
-    pp(
-        f"Access token: {oauth.access_token}"
-        if oauth.access_token
-        else "No token received"
-    )
     pp(f"User: {oauth.user}")
     pp(f"Expires in: {oauth.expiry}s")
 

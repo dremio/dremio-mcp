@@ -70,7 +70,6 @@ from starlette.responses import Response as StarletteResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from structlog.contextvars import bound_contextvars
 from typer import Argument, BadParameter, Option, Typer
-from yaml import dump
 
 from dremioai import log
 from dremioai.api.dremio import ai_tools
@@ -1105,16 +1104,8 @@ def show_default_config(
             pp(f"Default config file: {dc!s} (exists = {dc.exists()!s})")
             if not show_filename:
                 settings.configure(dc)
-                pp(
-                    dump(
-                        settings.instance().model_dump(
-                            exclude_none=True,
-                            mode="json",
-                            exclude_unset=True,
-                            by_alias=True,
-                        )
-                    )
-                )
+                # dry_run renders the config with credential values redacted
+                pp(settings.write_settings(dry_run=True))
             pp(f"Default log file: {log.get_log_file()!s}")
         case ConfigTypes.claude:
             cc = get_claude_config_path()
