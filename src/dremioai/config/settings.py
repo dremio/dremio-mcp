@@ -28,6 +28,9 @@ from pydantic import (
     ConfigDict,
     field_serializer,
     AliasChoices,
+    SerializationInfo,
+    SerializerFunctionWrapHandler,
+    WrapSerializer,
 )
 from pydantic_settings import (
     BaseSettings,
@@ -91,6 +94,36 @@ class RuntimeMutable:
     """Mark a field as safe to update from a runtime config reload."""
 
     pass
+
+
+REDACTED = "<redacted>"
+# serialization context key: model_dump(context={REDACT_SECRETS: True}) masks Secret fields
+REDACT_SECRETS = "redact_secrets"
+
+
+def _serialize_secret(
+    value: Any, handler: SerializerFunctionWrapHandler, info: SerializationInfo
+) -> Any:
+    out = handler(value)
+    # file references (@/path/to/token) do not contain the secret, so they are kept
+    if (
+        (info.context or {}).get(REDACT_SECRETS)
+        and isinstance(out, str)
+        and out
+        and not out.startswith("@")
+    ):
+        return REDACTED
+    return out
+
+
+class Secret(WrapSerializer):
+    """Mark a field as holding a credential; masked when dumped with REDACT_SECRETS.
+
+    Usage: field: Annotated[str, Secret()] = Field(...)
+    """
+
+    def __init__(self):
+        super().__init__(_serialize_secret)
 
 
 @dataclass
@@ -206,7 +239,7 @@ class Model(StrEnum):
 
 class OAuth2(BaseModel):
     client_id: str
-    refresh_token: Optional[str] = None
+    refresh_token: Annotated[Optional[str], Secret()] = None
     dremio_user_identifier: Optional[str] = None
     expiry: Optional[datetime] = None
     model_config = ConfigDict(validate_assignment=True)
@@ -252,7 +285,9 @@ class ApiSettings(FlagAwareModel):
 
 class LaunchDarkly(BaseModel):
 
-    sdk_key: Optional[Annotated[str, AfterValidator(_resolve_token_file)]] = Field(
+    sdk_key: Optional[
+        Annotated[str, AfterValidator(_resolve_token_file), Secret()]
+    ] = Field(
         default=None,
         description="LaunchDarkly SDK key (can be file path with @ prefix or direct value)",
     )
@@ -269,7 +304,9 @@ class Dremio(FlagAwareModel):
         AfterValidator(_resolve_dremio_uri),
         NoFlag(),
     ]
-    raw_pat: Annotated[Optional[str], NoFlag()] = Field(default=None, alias="pat")
+    raw_pat: Annotated[Optional[str], NoFlag(), Secret()] = Field(
+        default=None, alias="pat"
+    )
     raw_project_id: Annotated[Optional[ProjectId], NoFlag()] = Field(
         default=None, alias="project_id"
     )
@@ -346,10 +383,6 @@ class Dremio(FlagAwareModel):
         description="Server-side upper limit on the number of TABLE/VIEW results returned by SearchTableAndViews.",
     )
 
-    @field_serializer("raw_pat")
-    def serialize_pat(self, pat: str):
-        return self.raw_pat if pat != self.raw_pat else pat
-
     @property
     def oauth_configured(self) -> bool:
         return self.oauth2 is not None
@@ -416,7 +449,7 @@ class Dremio(FlagAwareModel):
 
 
 class OpenAi(BaseModel):
-    api_key: Annotated[str, AfterValidator(_resolve_token_file)] = None
+    api_key: Annotated[str, AfterValidator(_resolve_token_file), Secret()] = None
     model: Optional[str] = Field(default="gpt-4o")
     org: Optional[str] = Field(default=None)
     model_config = ConfigDict(validate_assignment=True)
@@ -436,7 +469,7 @@ class LangChain(BaseModel):
 
 class Prometheus(BaseModel):
     uri: Union[HttpUrl, str]
-    token: str
+    token: Annotated[str, Secret()]
     model_config = ConfigDict(validate_assignment=True)
 
 
@@ -459,7 +492,7 @@ class MCPServer(BaseModel):
 
 
 class Anthropic(BaseModel):
-    api_key: Annotated[str, AfterValidator(_resolve_token_file)] = None
+    api_key: Annotated[str, AfterValidator(_resolve_token_file), Secret()] = None
     chat_model: Optional[str] = Field(default=None)
     model_config = ConfigDict(validate_assignment=True)
 
@@ -860,32 +893,6 @@ async def run_with(
     return await _call()
 
 
-_SECRET_KEYS = frozenset({"pat", "refresh_token", "api_key", "token", "sdk_key"})
-REDACTED = "<redacted>"
-
-
-def redact_secrets(value: Any) -> Any:
-    """Return a copy of a serialized settings structure with credential values masked.
-
-    File references (``@/path/to/token``) are kept since they do not contain the secret.
-    """
-    if isinstance(value, dict):
-        return {
-            k: (
-                REDACTED
-                if k in _SECRET_KEYS
-                and isinstance(v, str)
-                and v
-                and not v.startswith("@")
-                else redact_secrets(v)
-            )
-            for k, v in value.items()
-        }
-    if isinstance(value, list):
-        return [redact_secrets(v) for v in value]
-    return value
-
-
 def write_settings(
     cfg: Path = None, inst: Settings = None, dry_run: bool = False
 ) -> str | None:
@@ -896,7 +903,12 @@ def write_settings(
         inst = instance()
 
     d = inst.model_dump(
-        exclude_none=True, mode="json", exclude_unset=True, by_alias=True
+        exclude_none=True,
+        mode="json",
+        exclude_unset=True,
+        by_alias=True,
+        # never echo credentials on a dry run; only the real write needs the raw values
+        context={REDACT_SECRETS: dry_run},
     )
     add_representer(
         str,
@@ -905,8 +917,7 @@ def write_settings(
         ),
     )
     if dry_run:
-        # never echo credentials on a dry run; only the real write needs the raw values
-        return dump(redact_secrets(d))
+        return dump(d)
 
     if not cfg.exists() or not cfg.parent.exists():
         cfg.parent.mkdir(parents=True, exist_ok=True)

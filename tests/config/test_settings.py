@@ -634,3 +634,22 @@ def test_config_list_never_prints_pat(mock_config_dir):
     assert result.exit_code == 0, result.output
     assert SECRET_PAT not in result.output
     assert settings.REDACTED in result.output
+
+
+def test_write_settings_dry_run_redacts_all_secret_fields():
+    s = settings.Settings.model_validate(
+        {
+            "dremio": {
+                "uri": "https://api.dremio.cloud",
+                "pat": SECRET_PAT,
+                "oauth2": {"client_id": "cid", "refresh_token": "secret-refresh"},
+            },
+            "launchdarkly": {"sdk_key": "secret-sdk-key"},
+            "tools": {"server_mode": ToolType.FOR_DATA_PATTERNS.name},
+        }
+    )
+    out = settings.write_settings(inst=s, dry_run=True)
+    for secret in (SECRET_PAT, "secret-refresh", "secret-sdk-key"):
+        assert secret not in out
+    assert out.count(settings.REDACTED) == 3
+    assert "cid" in out
