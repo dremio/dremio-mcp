@@ -96,34 +96,33 @@ class RuntimeMutable:
     pass
 
 
-REDACTED = "<redacted>"
-# serialization context key: model_dump(context={REDACT_SECRETS: True}) masks Secret fields
-REDACT_SECRETS = "redact_secrets"
-
-
-def _serialize_secret(
-    value: Any, handler: SerializerFunctionWrapHandler, info: SerializationInfo
-) -> Any:
-    out = handler(value)
-    # file references (@/path/to/token) do not contain the secret, so they are kept
-    if (
-        (info.context or {}).get(REDACT_SECRETS)
-        and isinstance(out, str)
-        and out
-        and not out.startswith("@")
-    ):
-        return REDACTED
-    return out
-
-
 class Secret(WrapSerializer):
     """Mark a field as holding a credential; masked when dumped with REDACT_SECRETS.
 
     Usage: field: Annotated[str, Secret()] = Field(...)
     """
 
+    REDACTED = "<redacted>"
+    # serialization context key: model_dump(context={Secret.REDACT_SECRETS: True})
+    REDACT_SECRETS = "redact_secrets"
+
+    @staticmethod
+    def _serialize(
+        value: Any, handler: SerializerFunctionWrapHandler, info: SerializationInfo
+    ) -> Any:
+        out = handler(value)
+        # file references (@/path/to/token) do not contain the secret, so they are kept
+        if (
+            (info.context or {}).get(Secret.REDACT_SECRETS)
+            and isinstance(out, str)
+            and out
+            and not out.startswith("@")
+        ):
+            return Secret.REDACTED
+        return out
+
     def __init__(self):
-        super().__init__(_serialize_secret)
+        super().__init__(Secret._serialize)
 
 
 @dataclass
@@ -908,7 +907,7 @@ def write_settings(
         exclude_unset=True,
         by_alias=True,
         # never echo credentials on a dry run; only the real write needs the raw values
-        context={REDACT_SECRETS: dry_run},
+        context={Secret.REDACT_SECRETS: dry_run},
     )
     add_representer(
         str,

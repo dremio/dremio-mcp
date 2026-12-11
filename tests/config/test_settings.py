@@ -589,7 +589,7 @@ def _settings_with_pat(pat: str) -> settings.Settings:
 def test_write_settings_dry_run_redacts_inline_pat():
     out = settings.write_settings(inst=_settings_with_pat(SECRET_PAT), dry_run=True)
     assert SECRET_PAT not in out
-    assert settings.REDACTED in out
+    assert settings.Secret.REDACTED in out
 
 
 def test_write_settings_dry_run_keeps_pat_file_reference():
@@ -597,7 +597,7 @@ def test_write_settings_dry_run_keeps_pat_file_reference():
         inst=_settings_with_pat("@/path/to/token"), dry_run=True
     )
     assert "@/path/to/token" in out
-    assert settings.REDACTED not in out
+    assert settings.Secret.REDACTED not in out
 
 
 def test_write_settings_still_persists_raw_pat(tmp_path):
@@ -633,7 +633,7 @@ def test_config_list_never_prints_pat(mock_config_dir):
     result = CliRunner().invoke(mcp_server.ty, ["config", "list", "--type", "dremioai"])
     assert result.exit_code == 0, result.output
     assert SECRET_PAT not in result.output
-    assert settings.REDACTED in result.output
+    assert settings.Secret.REDACTED in result.output
 
 
 def test_write_settings_dry_run_redacts_all_secret_fields():
@@ -651,5 +651,5 @@ def test_write_settings_dry_run_redacts_all_secret_fields():
     out = settings.write_settings(inst=s, dry_run=True)
     for secret in (SECRET_PAT, "secret-refresh", "secret-sdk-key"):
         assert secret not in out
-    assert out.count(settings.REDACTED) == 3
+    assert out.count(settings.Secret.REDACTED) == 3
     assert "cid" in out
