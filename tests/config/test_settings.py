@@ -572,3 +572,84 @@ def test_dremio_allow_dml_fallback():
 
     assert s.dremio.allow_dml is True
     assert s.dremio.get("allow_dml") is True
+
+
+SECRET_PAT = "super-secret-pat-value"
+
+
+def _settings_with_pat(pat: str) -> settings.Settings:
+    return settings.Settings.model_validate(
+        {
+            "dremio": {"uri": "https://api.dremio.cloud", "pat": pat},
+            "tools": {"server_mode": ToolType.FOR_DATA_PATTERNS.name},
+        }
+    )
+
+
+def test_write_settings_dry_run_redacts_inline_pat():
+    out = settings.write_settings(inst=_settings_with_pat(SECRET_PAT), dry_run=True)
+    assert SECRET_PAT not in out
+    assert settings.Secret.REDACTED in out
+
+
+def test_write_settings_dry_run_keeps_pat_file_reference():
+    out = settings.write_settings(
+        inst=_settings_with_pat("@/path/to/token"), dry_run=True
+    )
+    assert "@/path/to/token" in out
+    assert settings.Secret.REDACTED not in out
+
+
+def test_write_settings_still_persists_raw_pat(tmp_path):
+    cfg = tmp_path / "config.yaml"
+    settings.write_settings(cfg=cfg, inst=_settings_with_pat(SECRET_PAT))
+    assert SECRET_PAT in cfg.read_text()
+
+
+def test_config_create_dry_run_never_prints_pat(mock_config_dir):
+    from typer.testing import CliRunner
+    from dremioai.servers import mcp as mcp_server
+
+    result = CliRunner().invoke(
+        mcp_server.ty,
+        [
+            "config", "create", "dremioai",
+            "--uri", "https://api.dremio.cloud",
+            "--pat", SECRET_PAT,
+            "--dry-run",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert SECRET_PAT not in result.output
+
+
+def test_config_list_never_prints_pat(mock_config_dir):
+    from typer.testing import CliRunner
+    from dremioai.servers import mcp as mcp_server
+
+    settings.write_settings(
+        cfg=settings.default_config(), inst=_settings_with_pat(SECRET_PAT)
+    )
+    result = CliRunner().invoke(mcp_server.ty, ["config", "list", "--type", "dremioai"])
+    assert result.exit_code == 0, result.output
+    assert SECRET_PAT not in result.output
+    assert settings.Secret.REDACTED in result.output
+
+
+def test_write_settings_dry_run_redacts_all_secret_fields():
+    s = settings.Settings.model_validate(
+        {
+            "dremio": {
+                "uri": "https://api.dremio.cloud",
+                "pat": SECRET_PAT,
+                "oauth2": {"client_id": "cid", "refresh_token": "secret-refresh"},
+            },
+            "launchdarkly": {"sdk_key": "secret-sdk-key"},
+            "tools": {"server_mode": ToolType.FOR_DATA_PATTERNS.name},
+        }
+    )
+    out = settings.write_settings(inst=s, dry_run=True)
+    for secret in (SECRET_PAT, "secret-refresh", "secret-sdk-key"):
+        assert secret not in out
+    assert out.count(settings.Secret.REDACTED) == 3
+    assert "cid" in out

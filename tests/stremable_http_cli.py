@@ -384,7 +384,6 @@ def check_auth(
             refresh_token=oauth.refresh_token,
             client_id=client_id,
         )
-    pp(oauth.access_token)
     return oauth
 
 

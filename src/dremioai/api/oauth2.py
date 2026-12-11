@@ -175,9 +175,4 @@ def get_oauth2_tokens(
     print(f"Opening browser to {url}")
     webbrowser.open(url)
     server_thread.join()
-    logger("oauth2").debug(
-        f"Access token: {oauth.oauth_redirect.access_token}\n"
-        f"Refresh token: {oauth.oauth_redirect.refresh_token}\n"
-        f"Expiry: {oauth.oauth_redirect.expiry}\n"
-    )
     return oauth.oauth_redirect
