@@ -408,6 +408,36 @@ WHERE is_deleted = false
         "allowed": False,
         "comment": "COPY INTO statement",
     },
+    {
+        "sql": "ROLLBACK TABLE sales.orders TO SNAPSHOT '5393090506354317772'",
+        "allowed": False,
+        "comment": "ROLLBACK TABLE statement",
+    },
+    {
+        "sql": "REFRESH REFLECTION 'a1b2c3'",
+        "allowed": False,
+        "comment": "REFRESH REFLECTION statement",
+    },
+    {
+        "sql": "GRANT SELECT ON TABLE sales.orders TO USER someone",
+        "allowed": False,
+        "comment": "GRANT statement",
+    },
+    {
+        "sql": "SELECT 1; DROP TABLE sales.orders",
+        "allowed": False,
+        "comment": "Second statement after a select",
+    },
+    {
+        "sql": "SHOW TABLES",
+        "allowed": False,
+        "comment": "Statement that does not parse as a query",
+    },
+    {
+        "sql": "WITH t AS (SELECT 1 AS a) SELECT a FROM t UNION ALL SELECT 2",
+        "allowed": True,
+        "comment": "With and union",
+    },
 ]
 
 

@@ -56,6 +56,7 @@ from dremioai.api.util import run_in_parallel
 from csv import reader
 from io import StringIO
 import json
+import sqlglot
 from sqlglot import parse_one
 from sqlglot import expressions
 from mcp.types import CallToolResult, TextContent
@@ -365,9 +366,31 @@ class RunSqlQuery(Tools):
     ]
 
     @staticmethod
+    def ensure_single_read_statement(s: str):
+        """Allow only one statement that parses as a SELECT, WITH or UNION.
+
+        Anything that cannot be parsed, more than one statement, or a query with an
+        unparsed command inside it is refused. Applied in addition to the checks below.
+        """
+        try:
+            statements = [q for q in sqlglot.parse(s) if q is not None]
+        except Exception:
+            statements = []
+        if (
+            len(statements) != 1
+            or not isinstance(statements[0], tuple(RunSqlQuery._safe))
+            or statements[0].find(expressions.Command) is not None
+        ):
+            raise ValueError(
+                "The query contains a DML statement. Only select queries are allowed"
+            )
+
+    @staticmethod
     def ensure_query_allowed(s: str):
         if settings.instance().dremio.get("allow_dml"):
             return
+
+        RunSqlQuery.ensure_single_read_statement(s)
 
         try:
             q = parse_one(s)
