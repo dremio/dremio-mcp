@@ -15,7 +15,8 @@
 #
 import logging
 import asyncio
-from ssl import SSLContext
+from functools import lru_cache
+from ssl import SSLContext, create_default_context
 
 from aiohttp import ClientSession, ClientResponse, ClientResponseError
 from typing import (
@@ -103,10 +104,41 @@ class DeserializationError(RuntimeError):
     """The HTTP response body did not match the expected model."""
 
 
+@lru_cache(maxsize=None)
+def _ssl_from_bundle(ca_bundle: str) -> SSLContext:
+    return create_default_context(cafile=ca_bundle)
+
+
+def build_ssl(
+    verify: bool = True, ca_bundle: Optional[Union[str, Path]] = None
+) -> Union[None, bool, SSLContext]:
+    """
+    Translate TLS settings into the value aiohttp expects for `ssl=`:
+    None -> verify against the default trust store (SSL_CERT_FILE/SSL_CERT_DIR honored),
+    SSLContext -> verify against ca_bundle, False -> verification disabled.
+    """
+    if not verify:
+        logger(f"{__name__}.tls").warning(
+            "TLS certificate verification is DISABLED (ssl_verify=false). "
+            "Connections are vulnerable to interception."
+        )
+        return False
+    if ca_bundle:
+        return _ssl_from_bundle(str(Path(ca_bundle).expanduser()))
+    return None
+
+
 class AsyncHttpClient:
-    def __init__(self, uri: AnyStr, token: AnyStr):
+    def __init__(
+        self,
+        uri: AnyStr,
+        token: AnyStr,
+        ssl: Union[None, bool, SSLContext] = None,
+    ):
         self.uri = uri
         self.token = token
+        # None -> aiohttp default (certificate verification enabled)
+        self.ssl = ssl
         self.headers = {
             "Authorization": f"Bearer {token}",
             "content-type": "application/json",
@@ -115,6 +147,13 @@ class AsyncHttpClient:
 
     def update_headers(self):
         pass
+
+    def _ssl(self, override: Union[None, bool, SSLContext]) -> Union[bool, SSLContext]:
+        # per-call value wins, then the client-level value, then verify (True)
+        for v in (override, self.ssl):
+            if v is not None:
+                return v
+        return True
 
     async def download(self, response: ClientResponse, file: TextIO):
         while chunk := await response.content.read(1024):
@@ -181,7 +220,7 @@ class AsyncHttpClient:
         body: Dict[AnyStr, AnyStr] = None,
         file: Optional[TextIO] = None,
         top_level_list: bool = False,
-        ssl: Union[bool, SSLContext] = False,
+        ssl: Union[None, bool, SSLContext] = None,
     ):
         async with ClientSession(middlewares=(retry_middleware,)) as session:
             self.log_request("GET", endpoint, params)
@@ -190,7 +229,7 @@ class AsyncHttpClient:
                 headers=self.headers,
                 json=body,
                 params=params,
-                ssl=ssl,
+                ssl=self._ssl(ssl),
             ) as response:
                 return await self.handle_response(
                     response, deser, file, top_level_list=top_level_list
@@ -204,7 +243,7 @@ class AsyncHttpClient:
         file: Optional[TextIO] = None,
         top_level_list: bool = False,
         params: Dict[AnyStr, Any] = None,
-        ssl: Union[bool, SSLContext] = False,
+        ssl: Union[None, bool, SSLContext] = None,
     ):
         async with ClientSession(middlewares=(retry_middleware,)) as session:
             self.log_request("POST", endpoint, params)
@@ -213,7 +252,7 @@ class AsyncHttpClient:
                 params=params,
                 headers=self.headers,
                 json=body,
-                ssl=ssl,
+                ssl=self._ssl(ssl),
             ) as response:
                 return await self.handle_response(
                     response, deser, file, top_level_list=top_level_list
@@ -238,4 +277,6 @@ class DremioAsyncHttpClient(AsyncHttpClient):
             raise RuntimeError(
                 "Dremio connection is not properly configured. Both URI and authentication token are required."
             )
-        super().__init__(uri, pat)
+        super().__init__(
+            uri, pat, build_ssl(dremio.ssl_verify, dremio.ca_bundle)
+        )

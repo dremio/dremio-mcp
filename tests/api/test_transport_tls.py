@@ -14,7 +14,10 @@
 #  limitations under the License.
 #
 
+import asyncio
 import hashlib
+import os
+import sys
 import importlib.util
 import ssl
 from datetime import datetime, timedelta, timezone
@@ -28,7 +31,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-from dremioai.api.transport import AsyncHttpClient
+from dremioai.api.transport import AsyncHttpClient, build_ssl
 
 verify_trust_store_path = (
     Path(__file__).resolve().parents[2] / "scripts" / "verify_trust_store.py"
@@ -137,17 +140,137 @@ async def test_async_http_client_accepts_certificate_in_validated_trust_context(
     assert result == {"ok": True}
 
 
+def _kwargs(method):
+    return {"body": {}} if method == "post" else {}
+
+
+@pytest.fixture
+def clean_trust_env(monkeypatch):
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("method", ["get", "post"])
-async def test_async_http_client_ssl_defaults_to_false(https_server, method):
+async def test_async_http_client_verifies_certificates_by_default(
+    https_server, method, clean_trust_env
+):
     uri, _ = https_server
     client = AsyncHttpClient(uri, "test-token")
 
-    result = await getattr(client, method)(
-        "value", **({"body": {}} if method == "post" else {})
+    with pytest.raises(ClientConnectorCertificateError):
+        await getattr(client, method)("value", **_kwargs(method))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["get", "post"])
+async def test_async_http_client_explicit_opt_out(https_server, method):
+    uri, _ = https_server
+    result = await getattr(AsyncHttpClient(uri, "t", ssl=False), method)(
+        "value", **_kwargs(method)
+    )
+    assert result == {"ok": True}
+    # a per-call value overrides the client-level one
+    with pytest.raises(ClientConnectorCertificateError):
+        await getattr(AsyncHttpClient(uri, "t", ssl=False), method)(
+            "value", ssl=True, **_kwargs(method)
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["get", "post"])
+async def test_async_http_client_trusts_client_level_context(
+    https_server, method, clean_trust_env
+):
+    uri, cert_path = https_server
+    client = AsyncHttpClient(uri, "t", ssl=build_ssl(True, cert_path))
+    assert await getattr(client, method)("value", **_kwargs(method)) == {"ok": True}
+
+
+@pytest.mark.asyncio
+async def test_async_http_client_honors_ssl_cert_file_at_startup(https_server):
+    # aiohttp builds its default SSL context once per process, so the variable
+    # has to be present when the process starts (as in a real deployment).
+    uri, cert_path = https_server
+    code = (
+        "import asyncio, sys\n"
+        "from dremioai.api.transport import AsyncHttpClient\n"
+        "print(asyncio.run(AsyncHttpClient(sys.argv[1], 't').get('value')))\n"
+    )
+    env = {k: v for k, v in os.environ.items() if k != "SSL_CERT_DIR"}
+    env["SSL_CERT_FILE"] = str(cert_path)
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable, "-c", code, uri, env=env,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )
+    out, err = await proc.communicate()
+    assert proc.returncode == 0, err.decode()
+    assert "{'ok': True}" in out.decode()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["get", "post"])
+async def test_async_http_client_plain_http(method):
+    async def handle(_request):
+        return web.json_response({"ok": True})
+
+    app = web.Application()
+    app.router.add_route("*", "/value", handle)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    try:
+        client = AsyncHttpClient(f"http://127.0.0.1:{port}/", "t")
+        assert await getattr(client, method)("value", **_kwargs(method)) == {"ok": True}
+    finally:
+        await runner.cleanup()
+
+
+def test_build_ssl(tmp_path, caplog):
+    assert build_ssl() is None
+    assert build_ssl(True, None) is None
+    cert_path, _, _ = create_certificate(tmp_path)
+    ctx = build_ssl(True, str(cert_path))
+    assert isinstance(ctx, ssl.SSLContext)
+    assert build_ssl(True, str(cert_path)) is ctx  # cached
+    assert build_ssl(False, str(cert_path)) is False
+
+
+def test_build_ssl_warns_when_verification_disabled():
+    from structlog.testing import capture_logs
+
+    with capture_logs() as logs:
+        assert build_ssl(False) is False
+    assert any(
+        l["log_level"] == "warning" and "DISABLED" in l["event"] for l in logs
     )
 
-    assert result == {"ok": True}
+
+def test_settings_tls_from_yaml(tmp_path):
+    import yaml
+    from dremioai.config import settings
+
+    cfg = yaml.safe_load(
+        """
+dremio: {uri: "https://x.example.com", pat: p, ca_bundle: /etc/ca.pem, ssl_verify: false}
+prometheus: {uri: "https://p.example.com", token: t, ca_bundle: /etc/p.pem}
+tools: {server_mode: FOR_SELF}
+"""
+    )
+    s = settings.Settings.model_validate(cfg)
+    assert s.dremio.ca_bundle == "/etc/ca.pem" and s.dremio.ssl_verify is False
+    assert s.prometheus.ca_bundle == "/etc/p.pem" and s.prometheus.ssl_verify is True
+
+
+def test_settings_tls_defaults():
+    from dremioai.config import settings
+
+    d = settings.Dremio.model_validate({"uri": "https://x.example.com", "pat": "p"})
+    assert d.ssl_verify is True and d.ca_bundle is None
+    p = settings.Prometheus.model_validate({"uri": "https://p.example.com", "token": "t"})
+    assert p.ssl_verify is True and p.ca_bundle is None
 
 
 def test_trust_store_guard_uses_all_compromised_spkis():

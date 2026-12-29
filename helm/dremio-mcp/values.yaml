@@ -31,6 +31,13 @@ dremio:
   # Optional: Allow DML operations (create views, etc.)
   allowDml: false
 
+  # TLS: the Dremio server certificate is verified by default.
+  # For a private CA, mount the PEM bundle (see volumes/volumeMounts below)
+  # and set its path here, e.g. /etc/dremio-ca/ca.pem
+  caBundle: ""
+  # Set to false to disable certificate verification (insecure, not recommended)
+  sslVerify: true
+
 # MCP Server configuration
 mcp:
   # Enable streaming HTTP mode (required for HTTP-based deployments)

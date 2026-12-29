@@ -234,6 +234,10 @@ dremio:
     project_id: <string> Project ID required for Dremio Cloud
     enable_search: <bool> # Optional: Enable semantic search
     allow_dml: <bool> # Optional: Allow MCP Server to create views in Dremio
+    # TLS: server certificates are verified by default. For a private/self-signed CA
+    # either point to a PEM bundle here, or set SSL_CERT_FILE before starting the server.
+    ca_bundle: <path> # Optional: PEM CA bundle used to verify the Dremio certificate
+    ssl_verify: <bool> # Optional, default true. false disables verification (insecure, logs a warning)
 tools:
     server_mode: FOR_DATA_PATTERNS # the serverm
 

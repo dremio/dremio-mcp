@@ -23,7 +23,7 @@ from dremioai.api.util import run_in_parallel
 from functools import reduce
 from dremioai import log
 from dremioai.config import settings
-from dremioai.api.transport import AsyncHttpClient
+from dremioai.api.transport import AsyncHttpClient, build_ssl
 
 import pandas as pd
 
@@ -126,6 +126,13 @@ class PromQLLabelValues(BaseModel):
     data: List[str]
 
 
+def _client() -> AsyncHttpClient:
+    prom = settings.instance().prometheus
+    return AsyncHttpClient(
+        prom.uri, prom.token, build_ssl(prom.ssl_verify, prom.ca_bundle)
+    )
+
+
 async def get_promql_result(
     query: str,
     start: Optional[Union[datetime, str]] = None,
@@ -133,9 +140,7 @@ async def get_promql_result(
     step: Optional[Union[int, str]] = None,
     use_df: Optional[bool] = False,
 ) -> Union[PromQLResult, pd.DataFrame]:
-    client = AsyncHttpClient(
-        settings.instance().prometheus.uri, settings.instance().prometheus.token
-    )
+    client = _client()
     params = {"query": query}
     endpoint = "query_range"
     if start is not None:
@@ -178,9 +183,7 @@ async def get_label_values(
             return pd.concat(result)
         return reduce(lambda x, y: {**x, **y}, result, {})
 
-    client = AsyncHttpClient(
-        settings.instance().prometheus.uri, settings.instance().prometheus.token
-    )
+    client = _client()
     result = await client.get(
         f"/api/v1/label/{label}/values",
         params={"start": "-1d"},
