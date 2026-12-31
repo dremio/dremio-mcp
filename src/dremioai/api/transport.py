@@ -105,7 +105,8 @@ class DeserializationError(RuntimeError):
 
 
 @lru_cache(maxsize=None)
-def _ssl_from_bundle(ca_bundle: str) -> SSLContext:
+def _ssl_from_bundle(ca_bundle: str, mtime_ns: int) -> SSLContext:
+    # mtime_ns is part of the cache key so a rotated bundle is picked up
     return create_default_context(cafile=ca_bundle)
 
 
@@ -124,7 +125,8 @@ def build_ssl(
         )
         return False
     if ca_bundle:
-        return _ssl_from_bundle(str(Path(ca_bundle).expanduser()))
+        path = Path(ca_bundle).expanduser()
+        return _ssl_from_bundle(str(path), path.stat().st_mtime_ns)
     return None
 
 
@@ -277,6 +279,4 @@ class DremioAsyncHttpClient(AsyncHttpClient):
             raise RuntimeError(
                 "Dremio connection is not properly configured. Both URI and authentication token are required."
             )
-        super().__init__(
-            uri, pat, build_ssl(dremio.ssl_verify, dremio.ca_bundle)
-        )
+        super().__init__(uri, pat, build_ssl(dremio.ssl_verify, dremio.ca_bundle))

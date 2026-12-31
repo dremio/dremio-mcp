@@ -246,7 +246,24 @@ tools:
 #prometheus:
 #uri: ...
 #token: ...
+#ca_bundle: <path> # Optional: PEM CA bundle for the Prometheus endpoint (verification is on by default)
+#ssl_verify: <bool> # Optional, default true
 ```
+
+##### TLS and private CAs
+
+Certificate verification is enabled by default. If your Dremio (or Prometheus) endpoint uses a
+private or self-signed CA, upgrading requires one of:
+
+- `dremio.ca_bundle` / `prometheus.ca_bundle` - applies to the Dremio REST and Prometheus calls only.
+- `SSL_CERT_FILE` (or `SSL_CERT_DIR`) set **before the process starts** - applies process-wide,
+  including OAuth discovery and token exchange (`dremio-mcp-server oauth login --mcp-uri ...`),
+  which do not read `ca_bundle`.
+- `ssl_verify: false` - disables verification (insecure; a warning is logged).
+
+A rotated `ca_bundle` file is picked up on the next request. `SSL_CERT_FILE` contents, and changes
+to `ssl_verify`/`ca_bundle` in the config, require a restart (the Helm chart does this automatically
+when its values change).
 
 #### Modes
 
