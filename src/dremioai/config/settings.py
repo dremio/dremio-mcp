@@ -315,6 +315,14 @@ class Dremio(FlagAwareModel):
         description="enable experimental tools",
     )
     oauth2: Optional[OAuth2] = None
+    ssl_verify: Annotated[bool, NoFlag()] = Field(
+        default=True,
+        description="Verify the Dremio server TLS certificate. Disabling is insecure",
+    )
+    ca_bundle: Annotated[Optional[str], NoFlag()] = Field(
+        default=None,
+        description="Path to a PEM CA bundle used to verify the Dremio server certificate",
+    )
     allow_dml: Annotated[Optional[bool], RuntimeMutable()] = Field(default=False)
     extract_org_id_from_jwt: Optional[bool] = Field(
         default=False,
@@ -469,6 +477,8 @@ class LangChain(BaseModel):
 class Prometheus(BaseModel):
     uri: Union[HttpUrl, str]
     token: Annotated[str, Secret()]
+    ssl_verify: bool = True
+    ca_bundle: Optional[str] = None
     model_config = ConfigDict(validate_assignment=True)
 
 

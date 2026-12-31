@@ -19,6 +19,12 @@ data:
       {{- if .Values.dremio.allowDml }}
       allow_dml: {{ .Values.dremio.allowDml }}
       {{- end }}
+      {{- if .Values.dremio.caBundle }}
+      ca_bundle: {{ .Values.dremio.caBundle | quote }}
+      {{- end }}
+      {{- if eq .Values.dremio.sslVerify false }}
+      ssl_verify: false
+      {{- end }}
       {{- if .Values.metrics.enabled }}
       metrics:
         enabled: {{ .Values.metrics.enabled }}

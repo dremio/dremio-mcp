@@ -234,6 +234,10 @@ dremio:
     project_id: <string> Project ID required for Dremio Cloud
     enable_search: <bool> # Optional: Enable semantic search
     allow_dml: <bool> # Optional: Allow MCP Server to create views in Dremio
+    # TLS: server certificates are verified by default. For a private/self-signed CA
+    # either point to a PEM bundle here, or set SSL_CERT_FILE before starting the server.
+    ca_bundle: <path> # Optional: PEM CA bundle used to verify the Dremio certificate
+    ssl_verify: <bool> # Optional, default true. false disables verification (insecure, logs a warning)
 tools:
     server_mode: FOR_DATA_PATTERNS # the serverm
 
@@ -242,7 +246,24 @@ tools:
 #prometheus:
 #uri: ...
 #token: ...
+#ca_bundle: <path> # Optional: PEM CA bundle for the Prometheus endpoint (verification is on by default)
+#ssl_verify: <bool> # Optional, default true
 ```
+
+##### TLS and private CAs
+
+Certificate verification is enabled by default. If your Dremio (or Prometheus) endpoint uses a
+private or self-signed CA, upgrading requires one of:
+
+- `dremio.ca_bundle` / `prometheus.ca_bundle` - applies to the Dremio REST and Prometheus calls only.
+- `SSL_CERT_FILE` (or `SSL_CERT_DIR`) set **before the process starts** - applies process-wide,
+  including OAuth discovery and token exchange (`dremio-mcp-server oauth login --mcp-uri ...`),
+  which do not read `ca_bundle`.
+- `ssl_verify: false` - disables verification (insecure; a warning is logged).
+
+A rotated `ca_bundle` file is picked up on the next request. `SSL_CERT_FILE` contents, and changes
+to `ssl_verify`/`ca_bundle` in the config, require a restart (the Helm chart does this automatically
+when its values change).
 
 #### Modes
 
